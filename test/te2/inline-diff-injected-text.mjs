@@ -117,6 +117,17 @@ try {
 			const options = () => right.getOption(monaco.editor.EditorOption.lineNumbers);
 			const lookup = options().originalColumn.originalLine;
 			const mapped = [1, 2, 3, 4].map(n => lookup(n) ?? null);
+			diff.updateOptions({ lineNumbers: 'off' });
+			await wait(() => !options().originalColumn);
+			diff.updateOptions({ lineNumbers: 'on' });
+			diff.updateOptions({ lineNumbers: 'on' });
+			await wait(() => options().originalColumn?.originalLine(2) === 3);
+			const sticky = right.getContribution('store.contrib.stickyScrollController')._stickyScrollWidget;
+			sticky.setState({ startLineNumbers: [2, 3], endLineNumbers: [2, 3], showEndForLine: null, lastLineRelativePosition: 0, equals: () => false }, undefined, 0);
+			const stickyPairs = [...sticky.getDomNode().querySelectorAll('.sticky-line-number')].map(row =>
+				[...row.querySelectorAll('.sticky-line-number-inner')].map(cell => cell.textContent));
+			if (JSON.stringify(stickyPairs) !== JSON.stringify([['3', '2'], ['', '3']])) throw Error('Unexpected sticky pairs: ' + JSON.stringify(stickyPairs));
+			await wait(() => right.getDomNode().querySelector('.inline-deleted-margin-view-zone .inline-original-number'));
 			const deleted = [...right.getDomNode().querySelectorAll('.inline-deleted-margin-view-zone .inline-original-number')].map(e => e.textContent);
 			await wait(() => right.getDomNode().querySelector('.margin-view-overlays .inline-original-number'));
 			const native = right.getDomNode().querySelector('.te2-native-scroll');
