@@ -113,7 +113,7 @@ export interface IEditorOptions {
 	 * Otherwise, line numbers will not be rendered.
 	 * Defaults to `on`.
 	 */
-	lineNumbers?: LineNumbersType;
+	lineNumbers?: LineNumbersType | InlineDiffLineNumbers;
 	/**
 	 * Controls the minimal number of visible leading and trailing lines surrounding the cursor.
 	 * Defaults to 0.
@@ -2879,6 +2879,7 @@ export class EditorLayoutInfoComputer extends ComputedEditorOption<EditorOption.
 		if (showLineNumbers) {
 			const digitCount = Math.max(lineNumbersDigitCount, lineNumbersMinChars);
 			lineNumbersWidth = Math.round(digitCount * maxDigitWidth);
+			lineNumbersWidth += options.get(EditorOption.lineNumbers).originalColumn?.width ?? 0;
 		}
 
 		let glyphMarginWidth = 0;
@@ -3813,6 +3814,13 @@ class EditorQuickSuggestions extends BaseEditorOption<EditorOption.quickSuggesti
 
 export type LineNumbersType = 'on' | 'off' | 'relative' | 'interval' | ((lineNumber: number) => string);
 
+/** @internal Original column of an inline diff, in the modified editor margin. */
+export interface InlineDiffLineNumbers {
+	readonly modified: LineNumbersType;
+	readonly width: number;
+	readonly originalLine: (line: number) => number | undefined;
+}
+
 export const enum RenderLineNumbersType {
 	Off = 0,
 	On = 1,
@@ -3822,11 +3830,12 @@ export const enum RenderLineNumbersType {
 }
 
 export interface InternalEditorRenderLineNumbersOptions {
+	readonly originalColumn?: Pick<InlineDiffLineNumbers, 'width' | 'originalLine'>;
 	readonly renderType: RenderLineNumbersType;
 	readonly renderFn: ((lineNumber: number) => string) | null;
 }
 
-class EditorRenderLineNumbersOption extends BaseEditorOption<EditorOption.lineNumbers, LineNumbersType, InternalEditorRenderLineNumbersOptions> {
+class EditorRenderLineNumbersOption extends BaseEditorOption<EditorOption.lineNumbers, LineNumbersType | InlineDiffLineNumbers, InternalEditorRenderLineNumbersOptions> {
 
 	constructor() {
 		super(
@@ -3847,6 +3856,15 @@ class EditorRenderLineNumbersOption extends BaseEditorOption<EditorOption.lineNu
 	}
 
 	public validate(lineNumbers: unknown): InternalEditorRenderLineNumbersOptions {
+		if (typeof lineNumbers === 'object' && lineNumbers !== null && 'modified' in lineNumbers && typeof lineNumbers.modified !== 'object'
+			&& 'width' in lineNumbers && typeof lineNumbers.width === 'number' && Number.isFinite(lineNumbers.width)
+			&& 'originalLine' in lineNumbers && typeof lineNumbers.originalLine === 'function') {
+			const originalLine = lineNumbers.originalLine;
+			return { ...this.validate(lineNumbers.modified), originalColumn: { width: Math.max(0, lineNumbers.width), originalLine: line => {
+				const result: unknown = originalLine(line);
+				return typeof result === 'number' && Number.isSafeInteger(result) && result > 0 ? result : undefined;
+			} } };
+		}
 		let renderType: RenderLineNumbersType = this.defaultValue.renderType;
 		let renderFn: ((lineNumber: number) => string) | null = this.defaultValue.renderFn;
 

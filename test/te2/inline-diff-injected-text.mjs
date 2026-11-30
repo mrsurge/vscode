@@ -11,7 +11,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const output = await fs.mkdtemp(path.join(process.env.TMPDIR || path.join(root, '.build'), 'te2-gutter-'));
 const esm = process.env.MONACO_ESM_ROOT || path.join(root, 'out-monaco-editor-core/esm');
 await build({
-	stdin: { contents: `import * as monaco from ${JSON.stringify(path.join(esm, 'vs/editor/editor.main.js'))}; window.monaco = monaco;`, resolveDir: root },
+	stdin: { contents: process.env.TE2_MONACO_BOOTSTRAP
+		? `import { loadMonaco } from ${JSON.stringify(process.env.TE2_MONACO_BOOTSTRAP)}; import ${JSON.stringify(process.env.TE2_MONACO_BOOTSTRAP.replace(/\.js$/, '.css'))}; window.ready = loadMonaco().then(m => window.monaco = m);`
+		: `import * as monaco from ${JSON.stringify(path.join(esm, 'vs/editor/editor.main.js'))}; window.monaco = monaco;`, resolveDir: root },
 	bundle: true, format: 'iife', outfile: path.join(output, 'editor.js'),
 	loader: { '.ttf': 'dataurl' },
 });
@@ -36,6 +38,7 @@ try {
 	const page = await browser.newPage();
 	page.on('pageerror', error => console.error(error.message));
 	await page.goto(`http://127.0.0.1:${server.address().port}`);
+	await page.evaluate(() => window.ready);
 	const result = await page.evaluate(async () => {
 		const { monaco } = window;
 		const diff = monaco.editor.createDiffEditor(document.querySelector('#editor'), {
@@ -96,6 +99,43 @@ try {
 		}
 	});
 	assert.equal(result.length, 4);
+	const gutter = await page.evaluate(async () => {
+		const { monaco } = window;
+		const root = document.querySelector('#editor');
+		const diff = monaco.editor.createDiffEditor(root, {
+			renderSideBySide: false, useInlineViewWhenSpaceIsLimited: false, experimental: { useTrueInlineView: false },
+			wordWrap: 'on', lineHeight: 20, minimap: { enabled: false },
+		});
+		const tail = Array.from({ length: 120 }, (_, i) => 'tail-' + i);
+		const original = monaco.editor.createModel(['first', 'removed '.repeat(50), 'anchor', 'last', ...tail].join('\n'));
+		const modified = monaco.editor.createModel(['first', 'anchor', 'inserted', 'last', ...tail].join('\n'));
+		try {
+			diff.setModel({ original, modified });
+			const left = diff.getOriginalEditor(), right = diff.getModifiedEditor();
+			const wait = async f => { for (let i = 0; i < 150; i++) { if (f()) return; await new Promise(r => setTimeout(r, 20)); } throw Error('Timed out waiting for inline gutter'); };
+			await wait(() => diff.getLineChanges()?.length === 2 && right.getDomNode().querySelector('.inline-deleted-margin-view-zone .inline-original-number'));
+			const options = () => right.getOption(monaco.editor.EditorOption.lineNumbers);
+			const lookup = options().originalColumn.originalLine;
+			const mapped = [1, 2, 3, 4].map(n => lookup(n) ?? null);
+			const deleted = [...right.getDomNode().querySelectorAll('.inline-deleted-margin-view-zone .inline-original-number')].map(e => e.textContent);
+			await wait(() => right.getDomNode().querySelector('.margin-view-overlays .inline-original-number'));
+			const native = right.getDomNode().querySelector('.te2-native-scroll');
+			const visibleGutter = right.getDomNode().querySelector('.margin-view-overlays .inline-original-number');
+			if (native && !native.contains(visibleGutter)) throw Error('Gutter not inside native scroller');
+			if (getComputedStyle(root.querySelector('.editor.original')).visibility !== 'hidden') throw Error('Original pane visible');
+			const leftTop = left.getScrollTop();
+			if (native) native.scrollTop = 800;
+			else right.setScrollTop(800, 1);
+			await wait(() => right.getScrollTop() === 800);
+			const frozen = leftTop === left.getScrollTop();
+			diff.updateOptions({ renderSideBySide: true });
+			await wait(() => !options().originalColumn);
+			right.setScrollTop(300, 1);
+			await wait(() => left.getScrollTop() === right.getScrollTop());
+			return { mapped, deleted, frozen };
+		} finally { diff.dispose(); original.dispose(); modified.dispose(); }
+	});
+	assert.deepEqual(gutter, { mapped: [1, 3, null, 4], deleted: ['2'], frozen: true });
 	console.log(JSON.stringify({ passed: true, snapshots: result }));
 } finally {
 	await browser?.close();

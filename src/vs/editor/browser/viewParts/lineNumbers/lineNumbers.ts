@@ -160,11 +160,15 @@ export class LineNumbersOverlay extends DynamicViewOverlay {
 
 		const lineCount = this._context.viewModel.getLineCount();
 		const output: string[] = [];
+		const original = this._context.configuration.options.get(EditorOption.lineNumbers).originalColumn;
+		const originalWidth = original?.width ?? 0;
 		for (let lineNumber = visibleStartLineNumber; lineNumber <= visibleEndLineNumber; lineNumber++) {
 			const lineIndex = lineNumber - visibleStartLineNumber;
-			const modelLineNumber: number = this._context.viewModel.coordinatesConverter.convertViewPositionToModelPosition(new Position(lineNumber, 1)).lineNumber;
+			const modelPosition = this._context.viewModel.coordinatesConverter.convertViewPositionToModelPosition(new Position(lineNumber, 1));
+			const modelLineNumber = modelPosition.lineNumber;
 
 			let renderLineNumber = this._getLineRenderLineNumber(lineNumber);
+			const mapped = modelPosition.column === 1 ? original?.originalLine(modelLineNumber) : undefined;
 			let extraClassNames = '';
 
 			// skip decorations whose end positions we've already passed
@@ -178,7 +182,7 @@ export class LineNumbersOverlay extends DynamicViewOverlay {
 				}
 			}
 
-			if (!renderLineNumber && !extraClassNames) {
+			if (!renderLineNumber && !extraClassNames && mapped === undefined) {
 				output[lineIndex] = '';
 				continue;
 			}
@@ -198,7 +202,8 @@ export class LineNumbersOverlay extends DynamicViewOverlay {
 
 
 			output[lineIndex] = (
-				`<div class="${LineNumbersOverlay.CLASS_NAME}${lineHeightClassName}${extraClassNames}" style="left:${this._lineNumbersLeft}px;width:${this._lineNumbersWidth}px;">${renderLineNumber}</div>`
+				(mapped === undefined ? '' : `<div class="line-numbers inline-original-number${lineHeightClassName}" style="left:${this._lineNumbersLeft}px;width:${originalWidth}px;">${mapped}</div>`) +
+				`<div class="${LineNumbersOverlay.CLASS_NAME}${lineHeightClassName}${extraClassNames}" style="left:${this._lineNumbersLeft + originalWidth}px;width:${this._lineNumbersWidth - originalWidth}px;">${renderLineNumber}</div>`
 			);
 		}
 

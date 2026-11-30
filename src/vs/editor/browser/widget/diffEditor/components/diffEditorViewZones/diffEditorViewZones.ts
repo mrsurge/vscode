@@ -248,6 +248,19 @@ export class DiffEditorViewZones extends Disposable {
 						const marginDomNode = document.createElement('div');
 						marginDomNode.className = 'inline-deleted-margin-view-zone';
 						applyFontInfo(marginDomNode, renderOptions.fontInfo);
+						if (!this._options.inlineViewHideOriginalLineNumbers.read(reader) && this._editors.modified.getOption(EditorOption.lineNumbers).renderType !== 0) {
+							const width = this._editors.originalObs.layoutInfoDecorationsLeft.read(reader);
+							const left = this._editors.modified.getLayoutInfo().lineNumbersLeft;
+							let row = 0;
+							for (const [i, count] of result.viewLineCounts.entries()) {
+								const label = document.createElement('div');
+								label.className = 'line-numbers inline-original-number';
+								label.style.cssText = `position:absolute;text-align:right;left:${left}px;width:${width}px;top:${row * modLineHeight}px;height:${modLineHeight}px;line-height:${modLineHeight}px`;
+								label.textContent = String(a.originalRange.startLineNumber + i);
+								marginDomNode.appendChild(label);
+								row += count;
+							}
+						}
 
 						if (this._options.renderIndicators.read(reader)) {
 							for (let i = 0; i < result.heightInLines; i++) {
@@ -417,6 +430,7 @@ export class DiffEditorViewZones extends Disposable {
 
 		this._register(autorun(reader => {
 			/** @description update scroll modified */
+			if (!this._options.renderSideBySide.read(reader)) { return; }
 			const newScrollTopModified = this._originalScrollTop.read(reader)
 				- (this._originalScrollOffsetAnimated.read(undefined) - this._modifiedScrollOffsetAnimated.read(reader))
 				- (this._originalTopPadding.read(undefined) - this._modifiedTopPadding.read(reader));
@@ -427,6 +441,7 @@ export class DiffEditorViewZones extends Disposable {
 
 		this._register(autorun(reader => {
 			/** @description update scroll original */
+			if (!this._options.renderSideBySide.read(reader)) { return; }
 			const newScrollTopOriginal = this._modifiedScrollTop.read(reader)
 				- (this._modifiedScrollOffsetAnimated.read(undefined) - this._originalScrollOffsetAnimated.read(reader))
 				- (this._modifiedTopPadding.read(undefined) - this._originalTopPadding.read(reader));

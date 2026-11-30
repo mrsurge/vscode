@@ -37,7 +37,7 @@ import { AccessibleDiffViewer, AccessibleDiffViewerModelFromEditors } from './co
 import { DiffEditorDecorations } from './components/diffEditorDecorations.js';
 import { DiffEditorEditors } from './components/diffEditorEditors.js';
 import { DiffEditorSash, SashLayout } from './components/diffEditorSash.js';
-import { DiffEditorViewZones } from './components/diffEditorViewZones/diffEditorViewZones.js';
+import { allowsTrueInlineDiffRendering, DiffEditorViewZones } from './components/diffEditorViewZones/diffEditorViewZones.js';
 import { DelegatingEditor } from './delegatingEditorImpl.js';
 import { DiffEditorOptions } from './diffEditorOptions.js';
 import { DiffEditorViewModel, DiffMapping, DiffState } from './diffEditorViewModel.js';
@@ -151,13 +151,8 @@ export class DiffEditorWidget extends DelegatingEditor implements IDiffEditor {
 			} else {
 				gutterLeft = 0;
 
-				const shouldHideOriginalLineNumbers = this._options.inlineViewHideOriginalLineNumbers.read(reader);
 				originalLeft = gutterWidth;
-				if (shouldHideOriginalLineNumbers) {
-					originalWidth = 0;
-				} else {
-					originalWidth = Math.max(5, this._editors.originalObs.layoutInfoDecorationsLeft.read(reader));
-				}
+				originalWidth = 0;
 
 				modifiedLeft = gutterWidth + originalWidth;
 				modifiedWidth = fullWidth - modifiedLeft - overviewRulerPartWidth;
@@ -225,6 +220,32 @@ export class DiffEditorWidget extends DelegatingEditor implements IDiffEditor {
 		this._register(bindContextKey(EditorContextKeys.diffEditorOriginalWritable, this._contextKeyService,
 			reader => this._options.originalEditable.read(reader)
 		));
+		this._register(autorun(reader => {
+			const preference = this._options.editorOptions.read(reader).lineNumbers ?? 'on';
+			const modified = typeof preference === 'object' ? preference.modified : preference;
+			if (this._options.renderSideBySide.read(reader) || this._options.inlineViewHideOriginalLineNumbers.read(reader) || modified === 'off') {
+				this._editors.modified.updateOptions({ lineNumbers: modified });
+				return;
+			}
+			const mappings = this._diffModel.read(reader)?.diff.read(reader)?.mappings;
+			const trueInline = this._options.useTrueInlineDiffRendering.read(reader);
+			const width = this._editors.originalObs.layoutInfoDecorationsLeft.read(reader);
+			this._editors.modified.updateOptions({ lineNumbers: { modified, width, originalLine: line => {
+				if (!mappings) { return undefined; }
+				let lo = 0, hi = mappings.length;
+				while (lo < hi) {
+					const mid = (lo + hi) >>> 1;
+					if (mappings[mid].lineRangeMapping.modified.startLineNumber <= line) { lo = mid + 1; } else { hi = mid; }
+				}
+				if (!lo) { return line; }
+				const m = mappings[lo - 1].lineRangeMapping;
+				if (line < m.modified.endLineNumberExclusive) {
+					const candidate = m.original.startLineNumber + line - m.modified.startLineNumber;
+					return trueInline && allowsTrueInlineDiffRendering(m) && candidate < m.original.endLineNumberExclusive ? candidate : undefined;
+				}
+				return line + m.original.endLineNumberExclusive - m.modified.endLineNumberExclusive;
+			} } });
+		}));
 		this._register(bindContextKey(EditorContextKeys.diffEditorModifiedWritable, this._contextKeyService,
 			reader => !this._options.readOnly.read(reader)
 		));
@@ -340,7 +361,8 @@ export class DiffEditorWidget extends DelegatingEditor implements IDiffEditor {
 
 		const visibility = this._accessibleDiffViewerVisible.map<CSSStyle['visibility']>(v => v ? 'hidden' : 'visible');
 		this._register(applyStyle(this.elements.modified, { visibility }));
-		this._register(applyStyle(this.elements.original, { visibility }));
+		this._register(applyStyle(this.elements.original, { visibility: derived(reader =>
+			this._options.renderSideBySide.read(reader) ? visibility.read(reader) : 'hidden') }));
 
 		this._createDiffEditorContributions();
 
